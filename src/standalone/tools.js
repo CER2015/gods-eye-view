@@ -8,6 +8,9 @@ export function createStandaloneTools(options) {
     sceneDataPacks: {
       sources: {
         assets: createAssetDirectorySource({
+          // Private gateways need same-origin auth; never send it to third-party assets.
+          fetchImpl: (url, options) =>
+            fetch(url, { ...options, credentials: 'same-origin' }),
           // A panel names the app's address; see src/tools/globePanel.js.
           baseUrl: new URL(
             '/scene-assets/',

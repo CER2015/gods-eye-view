@@ -9750,6 +9750,17 @@ at the view center as unknown.
 
 ## Auth + Launch
 
+An opt-in `compose.private.yaml` recipe puts Caddy's Argon2id password gateway
+and automatic HTTPS in front of the built preview, with no published backend
+port. It protects documents, assets, APIs and upgrades. The private login's
+Authorization header never reaches the app; forwarding signals remain, so
+existing paid-route, credential-setup and MCP restrictions remain in force.
+This is private evaluation, not a production runtime or a paid-feature opt-in.
+The standalone scene-asset adapter permits same-origin authentication; external
+assets receive no credentials and the reusable source still defaults to omit.
+See [Private access](PRIVATE-ACCESS.md) for credential creation, limitations
+and `scripts/qa-private-access.mjs`.
+
 Vite's development filesystem deny list excludes local `.gev-logs/` and
 `.gev-cache/` contents and the package checkout's root `dist/`, while allowing
 dependency `dist/` assets. Checkout glob characters are escaped. This does not
@@ -10431,7 +10442,7 @@ installation. The setup doctor also accepts an explicit `rootDir`.
 
 ## Dependency security baseline
 
-The lockfile uses DOMPurify 3.4.17, protobufjs 8.8.0, PostCSS 8.5.28,
+The lockfile uses DOMPurify 3.5.1, protobufjs 8.8.0, PostCSS 8.5.28,
 source-map-js 1.2.2 and nanoid 3.3.19. Cesium is on 1.138.0. Browser QA
 uses Puppeteer 25.10.0; image-processing tools use Sharp 0.35.5. QA scripts await Puppeteer's asynchronous
 executable-path lookup before testing or passing the path to Chrome. Supported Node versions are

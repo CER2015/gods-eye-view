@@ -1,0 +1,19 @@
+{
+	admin off
+	persist_config off
+}
+
+{$GEV_PRIVATE_SITE} {
+	header {
+		Cache-Control "no-store"
+		X-Content-Type-Options "nosniff"
+	}
+	basic_auth argon2id {
+		import {$GEV_PRIVATE_USERS_FILE}
+	}
+	reverse_proxy {$GEV_PRIVATE_UPSTREAM} {
+		header_up -Authorization
+		# The public listener is HTTPS, including when TLS terminates at a trusted edge.
+		header_up X-Forwarded-Proto https
+	}
+}
