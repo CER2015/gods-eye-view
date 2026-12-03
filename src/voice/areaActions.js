@@ -418,6 +418,7 @@ export function createVoiceAreas({
     {
       flyTo = true,
       color = 'cyan',
+      transient = false,
       signal = null,
       isCurrent = () => true,
     } = {},
@@ -446,6 +447,7 @@ export function createVoiceAreas({
           label: record.name,
           color,
           approximate: record.approximate,
+          ...(transient ? { transient: true } : {}),
         },
       ],
       {
@@ -771,6 +773,7 @@ export function createVoiceAreas({
       draw && !boardCleared
         ? await drawArea(record, {
             flyTo: args.flyTo !== false,
+            transient: args.transient === true,
             signal: runOptions.signal,
             isCurrent: current,
           })
