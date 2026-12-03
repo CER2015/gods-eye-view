@@ -5,7 +5,8 @@
  * Runs the app in headless Chromium with the SwiftShader flags from
  * tools/cesium-render.mjs. A persistent fetch shim supplies upstream-shaped aircraft on
  * /api/flights and /api/military and an empty /api/vessels snapshot. Every layer must
- * boot without console errors. The tracked model and its detectable position agree each
+ * boot without console errors. Smart Layers is disabled in the test browser so
+ * unrelated live feeds cannot start automatically. The tracked model and its detectable position agree each
  * frame. Switching planes keeps the camera close, tracking one layer clears the other,
  * and clicking the tracked plane is a no-op. A plane whose fixes stop stays tracked until
  * ten minutes after its newest fix, then releases the camera in place. Vanished landed
@@ -40,6 +41,7 @@ import { arrivalAngleViolated, arrivalRotationPassed } from '../src/tooling/trac
 import { aircraftModelSpec } from '../src/data/fleetModels.js';
 import { ensureGeoidReady, geoidHeight } from '../src/data/geoid.js';
 import { MODEL_DISSOLVE_MS } from '../src/data/iconTrueSize.js';
+import { SMART_LAYERS_STORAGE_KEY } from '../src/smartLayers/preference.js';
 
 /**
  * How close the camera comes to an aircraft whose 3D model a check needs.
@@ -219,6 +221,11 @@ async function main() {
 
   try {
     const page = await browser.newPage();
+    await page.evaluateOnNewDocument(({ key, origin }) => {
+      if (window.top === window && location.origin === origin) {
+        localStorage.setItem(key, '0');
+      }
+    }, { key: SMART_LAYERS_STORAGE_KEY, origin: APP_ORIGIN });
   await page.evaluateOnNewDocument((base) => { window.__gevQaSourceBase = base; }, SOURCE_BASE);
     // What the camera follows, read through the app's follow service
     // (data/followed.js) rather than Cesium's `trackedEntity`: the follow
@@ -3458,6 +3465,18 @@ async function main() {
 
         const bb = window.__dfFindBB(icao);
         if (!bb) return { error: `${icao} billboard missing` };
+        const start = window.__dfCarto(bb.position);
+        const Cesium = await import('/node_modules/cesium/Build/Cesium/index.js');
+        // Density-hidden rows deliberately skip the fleet's floor pass.
+        v.camera.setView({
+          destination: Cesium.Cartesian3.fromDegrees(start.lon, start.lat, start.h + 2000),
+          orientation: { heading: 0, pitch: -Math.PI / 2, roll: 0 },
+        });
+        const visibleDeadline = Date.now() + 5000;
+        do {
+          await window.__dfSettle(100);
+        } while (!window.__dfFindBB(icao)?.show && Date.now() < visibleDeadline);
+        const beforeShown = window.__dfFindBB(icao)?.show === true;
         const d0 = window.__dfCarto(bb.position);
         const driftedCells = cell(d0.lat) !== cell(lat) || cell(d0.lon) !== cell(lon);
         const driftM = Math.hypot((d0.lat - lat) * 111320,
@@ -3485,6 +3504,8 @@ async function main() {
         const air = window.__dfFindBB(airIcao);
         const a1 = air ? window.__dfCarto(air.position) : null;
         return {
+          beforeShown,
+          afterShown: bb2?.show === true,
           driftedCells, driftM, seeded,
           beforeH: d0.h,
           afterH: d1 ? d1.h : null,
@@ -3499,6 +3520,10 @@ async function main() {
       record('display-floor: the displayed position really has drifted off the fix cell',
         dfDrift.driftedCells === true,
         dfDrift.error || `displayed ${Number(dfDrift.driftM).toFixed(0)} m from the fix (render delay × taxi speed)`);
+
+      record('display-floor: the grounded probe is drawn before and after the floor changes',
+        dfDrift.beforeShown === true && dfDrift.afterShown === true,
+        dfDrift.error || `before shown=${dfDrift.beforeShown}, after shown=${dfDrift.afterShown}`);
 
       const clampOk = Number.isFinite(dfDrift.afterH) && Number.isFinite(dfDrift.floorUnderSprite)
         && dfDrift.afterH >= dfDrift.floorUnderSprite + DISPLAY_FLOOR_LIFT_M - 0.5;
@@ -4362,9 +4387,16 @@ async function main() {
           fl.setParams({ models3d: false });
           return { skipped: `no fleet model rendered for ${holdIcao} in this browser` };
         }
+        // Ready models initially share the visual with the fading icon.
+        const handoffDeadline = Date.now() + 5000;
+        while (window.__dfFindBB(holdIcao)?.show && Date.now() < handoffDeadline) {
+          await window.__dfSettle(50);
+        }
         const freshOwns = ns._driveFleetModelHandoffForTest({
           icao24: holdIcao, position: basePos, course: 90,
         });
+        await Promise.resolve();
+        const freshBb = !!window.__dfFindBB(holdIcao)?.show;
         const baseSampleHits = baseSampleCount() - baseSamplesBefore;
         const freshH = window.__dfModelHeight(holdIcao);
 
@@ -4403,6 +4435,7 @@ async function main() {
         await window.__dfSettle(300);
         return {
           freshOwns,
+          freshBb,
           freshH,
           baseSampleHits,
           heldOwns,
@@ -4436,6 +4469,7 @@ async function main() {
         record('display-floor/hold: a taxi-invalidated ground snap holds the model through the resample backoff',
           !dfHold.error && dfHold.baseSampleHits > 0
             && dfHold.freshOwns === true && dfHold.heldOwns === true
+            && dfHold.freshBb === false
             && dfHold.heldBb === false
             && Number.isFinite(dfHold.heldH) && Number.isFinite(dfHold.freshH)
             && Math.abs(dfHold.heldH - dfHold.freshH) < 0.5,
