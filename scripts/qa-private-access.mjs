@@ -14,6 +14,10 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import WebSocket, { WebSocketServer } from 'ws';
 import { SMART_LAYERS_STORAGE_KEY } from '../src/smartLayers/preference.js';
+import {
+  admitSameSiteRequest,
+  hasProxySignals,
+} from '../src/localRequestGate.mjs';
 
 const option = (name, fallback) => {
   const i = process.argv.indexOf(name);
@@ -93,6 +97,15 @@ async function main() {
   const requests = [];
   const fixture = createServer((req, res) => {
     requests.push(req.headers);
+    if (req.url.startsWith('/api/air-quality/openaq')) {
+      const verdict = admitSameSiteRequest({
+        hostHeader: req.headers.host,
+        origin: req.headers.origin,
+        secFetchSite: req.headers['sec-fetch-site'],
+        proxyHeaders: req.headers,
+      });
+      if (!verdict.ok) res.statusCode = verdict.status;
+    }
     res.setHeader('Content-Type', 'text/plain');
     res.end('private fixture');
   });
@@ -198,6 +211,7 @@ async function main() {
       '/',
       '/assets/app.js',
       '/api/flights',
+      '/api/air-quality/openaq',
       '/api/realtime/token',
       '/api/setup/keys',
       '/mcp',
@@ -264,6 +278,73 @@ async function main() {
       ),
       'Proxy signals remain present; no loopback impersonation',
     );
+    const publicOrigin = `https://${new URL(gateway.url).host}`;
+    const observedBefore = requests.length;
+    const airQuality = await fetch(
+      `${gateway.url}/api/air-quality/openaq?view=-74.1,40.6,-73.8,40.9,-74,40.75`,
+      {
+        headers: {
+          Authorization: authorization,
+          Origin: publicOrigin,
+          'Sec-Fetch-Site': 'same-origin',
+          Forwarded: 'for=spoofed',
+          Via: 'spoofed',
+          'X-Forwarded-For': 'spoofed',
+          'X-Forwarded-Host': 'spoofed',
+          'X-Forwarded-Port': 'spoofed',
+          'X-Forwarded-Proto': 'spoofed',
+          'X-Real-IP': 'spoofed',
+          'CF-Connecting-IP': 'spoofed',
+          'CF-Ray': 'spoofed',
+        },
+      },
+    );
+    await airQuality.text();
+    check(
+      airQuality.status === 200 && requests.length === observedBefore + 1,
+      'Authenticated same-origin OpenAQ reaches the unchanged application gate',
+    );
+    check(
+      !hasProxySignals(requests.at(-1)) &&
+        !requests.at(-1).authorization &&
+        requests.at(-1).origin === gateway.url &&
+        requests.at(-1)['sec-fetch-site'] === 'same-origin',
+      'Only the free-feed route terminates proxy signals and maps its validated HTTPS origin to the HTTP hop',
+    );
+    for (const [origin, site] of [
+      ['https://foreign.example', 'same-origin'],
+      ['null', 'same-origin'],
+      [`${publicOrigin}/foreign`, 'same-origin'],
+      [gateway.url, 'same-origin'],
+      [publicOrigin, 'cross-site'],
+      [publicOrigin, 'same-site'],
+      [undefined, 'cross-site'],
+    ]) {
+      const before = requests.length;
+      const refused = await fetch(`${gateway.url}/api/air-quality/openaq`, {
+        headers: {
+          Authorization: authorization,
+          ...(origin === undefined ? {} : { Origin: origin }),
+          'Sec-Fetch-Site': site,
+        },
+      });
+      await refused.text();
+      check(
+        refused.status === 403 &&
+          requests.length ===
+            before + (origin !== undefined && origin !== publicOrigin ? 0 : 1),
+        `OpenAQ refuses ${origin ?? 'absent Origin'} with ${site}`,
+      );
+    }
+    const adjacent = await fetch(
+      `${gateway.url}/api/air-quality/openaq-extra`,
+      { headers: { Authorization: authorization } },
+    );
+    await adjacent.text();
+    check(
+      adjacent.status === 403 && hasProxySignals(requests.at(-1)),
+      'An adjacent path cannot inherit the OpenAQ exception',
+    );
     await stop(gateway);
 
     const missing = await startGateway(
@@ -298,6 +379,8 @@ async function main() {
       ['/api/setup/status', 'GET', [403, 404]],
       ['/api/setup/keys', 'POST', [403, 404]],
       ['/mcp', 'GET', [403]],
+      ['/api/air-quality/openaq?unexpected=1', 'GET', [400]],
+      ['/api/air-quality/openaq', 'POST', [405]],
     ]) {
       const refused = await fetch(app.url + path, {
         method,
@@ -312,7 +395,7 @@ async function main() {
       await refused.text();
       check(
         allowed.includes(refused.status),
-        `Signed-in owner cannot bypass the real app's forwarded restriction: ${method} ${path}`,
+        `Signed-in owner retains the real app's route protection: ${method} ${path}`,
       );
     }
     const rail = await fetch(app.url + '/api/rail/feeds', {

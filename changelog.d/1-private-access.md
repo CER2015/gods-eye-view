@@ -2,4 +2,7 @@
   credentials and no published backend port. Keep forwarded paid, credential
   and MCP restrictions intact, and allow same-origin scene assets to use the
   private login without forwarding it to third parties. No provider keys are
-  enabled. Patch Cesium's DOMPurify dependency to 3.5.1 (CER2015, #1).
+  enabled automatically. Permit the authenticated OpenAQ feed through a
+  route-scoped gateway boundary while preserving cross-site checks, its
+  process-local free-tier request budgets and all other forwarded refusals.
+  Patch Cesium's DOMPurify dependency to 3.5.1 (CER2015, #1).

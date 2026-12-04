@@ -74,18 +74,29 @@ enable this exception: it always selects an HTTPS site.
 
 ## Paid features remain blocked
 
-Authentication does **not** remove forwarding headers, impersonate a loopback
-client, or relax the application's existing Origin, Host, setup, MCP or
-cost-bearing guards. The gateway strips the private login's Authorization
-header and forwards proxy signals. Its externally visible scheme is HTTPS.
+The gateway strips the private login's Authorization header and normally
+forwards proxy signals. Its externally visible scheme is HTTPS. Paid APIs,
+Provider Settings and MCP retain the application's forwarding-header refusal.
+
+The only exception is the fixed `/api/air-quality/openaq` route and its
+descendants. After password authentication, Caddy rejects any supplied Origin
+that is not its exact public HTTPS origin, terminates forwarding headers and
+maps the validated origin to the backend's HTTP hop. The app still rejects
+cross-site `Sec-Fetch-Site` values, validates queries and uses its existing
+bounded acquisition, caching, backoff and shared OpenAQ budget (45 requests
+per minute and 1,800 per hour, per process). These in-memory limits reset on
+restart and are not account-wide billing caps. OpenAQ general-use access is
+free within its provider limits; no custom paid plan is enabled. Configure
+`OPENAQ_API_KEY` only on the server and restart it; no client rebuild is needed.
+This gateway exception adds no public upstream URL or credential parameter.
 
 Keyless routes that support a reverse proxy keep working after authentication.
 Provider Settings, local MCP/OAuth helpers and cost-bearing routes that refuse
 forwarding remain refused even to a signed-in owner. Do not remove those
-checks or forwarding headers to turn on paid features. Enabling those features
-needs a separately reviewed authenticated server boundary and provider-side
-quotas. No provider key is added by this mode. Browser-designed provider keys
-still require their normal URL/API restrictions.
+checks or strip forwarding headers on any other route to turn on paid features.
+Enabling those features needs a separately reviewed authenticated server
+boundary and provider-side quotas. No provider key is added by this mode.
+Browser-designed provider keys still require their normal URL/API restrictions.
 
 There is no self-registration, recovery email, account database, per-user
 permissions or server-side logout. Browsers cache HTTP Basic credentials;
@@ -123,7 +134,8 @@ under an owner-only temporary directory, starts the actual Caddyfile on
 loopback, and removes its temporary state. No real password is required.
 It checks unauthorized documents/assets/APIs/upgrades, wrong credentials,
 authenticated HTTP/WebSockets, credential stripping, proxy signals, private
-response caching, failed startup without the users file, and the real app's
-remaining setup/MCP/paid-route refusals. It does not prove Docker startup,
+response caching, failed startup without the users file, the route-scoped
+OpenAQ origin boundary and the real app's remaining setup/MCP/paid-route
+refusals. It does not prove Docker startup,
 public DNS/certificate issuance, MFA, live-provider functionality or protection
 from denial of service.

@@ -9753,8 +9753,13 @@ at the view center as unknown.
 An opt-in `compose.private.yaml` recipe puts Caddy's Argon2id password gateway
 and automatic HTTPS in front of the built preview, with no published backend
 port. It protects documents, assets, APIs and upgrades. The private login's
-Authorization header never reaches the app; forwarding signals remain, so
-existing paid-route, credential-setup and MCP restrictions remain in force.
+Authorization header never reaches the app. Forwarding signals remain on all
+routes except the fixed OpenAQ air-quality route: after authentication, the
+gateway validates its public HTTPS Origin, maps it to the private HTTP hop,
+and terminates proxy signals for that route only. OpenAQ's cross-site
+Sec-Fetch-Site checks, query validation, bounded acquisition and process-local
+45/minute and 1,800/hour budgets remain. Paid-route, credential-setup and MCP
+restrictions remain in force.
 This is private evaluation, not a production runtime or a paid-feature opt-in.
 The standalone scene-asset adapter permits same-origin authentication; external
 assets receive no credentials and the reusable source still defaults to omit.
