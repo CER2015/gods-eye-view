@@ -1,6 +1,6 @@
 # Private access
 
-This optional, single-owner mode puts Caddy's standard password authentication
+This optional private mode puts Caddy's standard password authentication
 in front of the **whole** application: documents, assets, APIs and WebSocket
 upgrades. It is not a custom account or session system. Caddy verifies an
 Argon2id password hash; the app never receives the password or Authorization
@@ -124,8 +124,9 @@ Enabling those features needs a separately reviewed authenticated server
 boundary and provider-side quotas. No provider key is added by this mode.
 Browser-designed provider keys still require their normal URL/API restrictions.
 
-There is no self-registration, recovery email, account database, per-user
-permissions or server-side logout. Browsers cache HTTP Basic credentials;
+There is no self-registration, recovery email, account database or server-side
+logout. The gateway's owner/viewer route policy is described below.
+Browsers cache HTTP Basic credentials;
 close all relevant browser windows or clear site credentials on a shared device.
 To revoke access, stop the gateway or replace the credential file and recreate
 the gateway container:
@@ -136,9 +137,67 @@ docker compose -f compose.private.yaml up -d --force-recreate private-gateway
 
 The re-creation also re-mounts a replaced secret file and clears the verifier's
 in-memory cache. Restarting only the app does not revoke gateway access.
-Use a managed identity gateway instead if you need MFA or multiple users.
+The gateway can admit the five restricted viewer accounts described below.
+Use a managed identity gateway instead if you need MFA, invitations, recovery,
+an account-management interface or stronger session controls.
 Argon2id is not an online attempt limiter: use perimeter rate limiting and
 connection limits before any wider exposure. Provider budgets remain necessary.
+
+## One owner and five viewers
+
+The exact username `owner` is the only privileged gateway account. The five
+additional usernames are `viewer1`, `viewer2`, `viewer3`, `viewer4` and `viewer5`.
+Each person uses a different password; nobody needs the owner's password.
+All non-owner accounts are treated as viewers, even if a caller supplies an
+admin role in a header, cookie or query.
+
+Viewers can read the app, its assets and data feeds, use authenticated
+WebSockets and change their own browser-local map preferences. The gateway
+blocks their access to `/admin`, `/api/admin`, `/api/setup`, `/mcp` and
+`/__conformance`, including descendants. It also refuses non-read methods
+before they reach the backend, with two fixed POST exceptions needed for
+normal use: `/api/overpass` for bounded map queries and
+`/api/radio/click/*` for the radio station's play notification. Their existing
+backend validation, same-site checks and quotas remain unchanged. A viewer
+cannot use either exception for PUT, PATCH or DELETE.
+
+The owner retains the gateway's existing method access, **not** a bypass of
+the app's setup, paid-provider or MCP guards. There is no new in-app admin
+dashboard. Adding, disabling or changing accounts remains an operation for
+the person controlling the host and its secret store; app logins grant no
+Replit, GitHub, shell or server-secret access.
+
+The optional preparation helper reads only these six environment secrets:
+`GEV_PRIVATE_PASSWORD` and `GEV_VIEWER1_PASSWORD` through
+`GEV_VIEWER5_PASSWORD`. It requires six different passwords, each at least
+20 characters without control characters. Keep the owner's existing password.
+On Replit, collect passwords through Secrets and inject only those keys:
+
+```sh
+replit secrets exec \
+  --keys GEV_PRIVATE_PASSWORD,GEV_VIEWER1_PASSWORD,GEV_VIEWER2_PASSWORD,GEV_VIEWER3_PASSWORD,GEV_VIEWER4_PASSWORD,GEV_VIEWER5_PASSWORD \
+  -- node deploy/private/prepare-users.mjs \
+  --caddy /path/to/caddy --output .env.private-auth
+```
+
+Outside Replit, supply the same variables from your secret manager and run
+the Node command directly. The helper sends each password to Caddy over
+stdin, passes no secret environment variables to Caddy, and writes only
+Argon2id hashes into an atomically replaced, mode-0600 file. Invalid passwords
+leave an existing file unchanged; passwords and hashes are never printed.
+Keep that output outside `public/` and `dist/`; the documented `.env.*`
+filename is ignored by Git and excluded from the Docker build context.
+Inside the checkout the helper accepts only the root `.env.private-auth`
+filename; it also resolves parent-directory symlinks before writing. Otherwise
+choose a private path outside the checkout.
+Recreate the gateway as described above to load account or password changes.
+Removing a user's line and recreating the gateway revokes that account;
+re-running the helper reinstates all five viewer entries.
+
+All users share the same provider caches and per-process budgets. Six logins
+do not multiply a free quota or turn a personal-use data licence into a
+commercial licence. This remains private evaluation on a preview server,
+not a permanent production deployment.
 
 ## Verify
 
@@ -158,7 +217,10 @@ gateway's exact origin.
 The gate generates throwaway credentials in memory, stores only their hash
 under an owner-only temporary directory, starts the actual Caddyfile on
 loopback, and removes its temporary state. No real password is required.
-It checks unauthorized documents/assets/APIs/upgrades, wrong credentials,
+It checks the six-account preparation helper, invalid credential replacement,
+all five viewers' read access, administrative and write refusals, fixed POST
+exceptions, role-spoof attempts, and unauthorized documents/assets/APIs/upgrades,
+wrong credentials,
 authenticated HTTP/WebSockets, credential stripping, proxy signals, private
 response caching, failed startup without the users file, the route-scoped
 OpenAQ origin boundary and the real app's remaining setup/MCP/paid-route

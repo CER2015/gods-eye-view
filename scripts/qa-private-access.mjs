@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, stat, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -92,7 +92,32 @@ async function main() {
   const stateDir = await mkdtemp(join(tmpdir(), 'gev-private-'));
   const password = randomBytes(32).toString('base64url');
   const authorization = `Basic ${Buffer.from(`owner:${password}`).toString('base64')}`;
+  const viewers = Array.from({ length: 5 }, (_, i) => ({
+    username: `viewer${i + 1}`,
+    password: randomBytes(32).toString('base64url'),
+  }));
+  const credentialEnvironment = {
+    PATH: process.env.PATH,
+    GEV_PRIVATE_PASSWORD: password,
+    ...Object.fromEntries(
+      viewers.map((viewer, i) => [
+        `GEV_VIEWER${i + 1}_PASSWORD`,
+        viewer.password,
+      ]),
+    ),
+  };
+  const prepareUsers = fileURLToPath(
+    new URL('../deploy/private/prepare-users.mjs', import.meta.url),
+  );
   const usersFile = join(stateDir, 'users.caddy');
+  const unsafeOutputs = ['public', 'dist', 'src'].map((directory) =>
+    fileURLToPath(
+      new URL(
+        `../${directory}/${stateDir.split('/').at(-1)}-users.caddy`,
+        import.meta.url,
+      ),
+    ),
+  );
   const gateways = [];
   const requests = [];
   const fixture = createServer((req, res) => {
@@ -179,30 +204,74 @@ async function main() {
   };
 
   try {
-    const hash = spawnSync(
-      caddy,
-      [
-        'hash-password',
-        '--algorithm',
-        'argon2id',
-        '--argon2id-memory',
-        '65536',
-        '--argon2id-time',
-        '3',
-      ],
-      {
-        input: `${password}\n`,
-        encoding: 'utf8',
-        timeout: 15000,
-      },
+    const prepare = (file, environment) =>
+      spawnSync(
+        process.execPath,
+        [prepareUsers, '--caddy', caddy, '--output', file],
+        {
+          env: environment,
+          encoding: 'utf8',
+          timeout: 60000,
+        },
+      );
+    for (const [name, value] of [
+      ['missing', undefined],
+      ['short', 'short'],
+      ['duplicate', password],
+      ['control-character', `${viewers[0].password}\n`],
+    ]) {
+      const invalidFile = join(stateDir, `${name}.caddy`);
+      const result = prepare(invalidFile, {
+        ...credentialEnvironment,
+        GEV_VIEWER1_PASSWORD: value,
+      });
+      check(
+        result.status !== 0 &&
+          (await stat(invalidFile).catch(() => null)) === null,
+        `${name} credentials fail before a credential file is created`,
+      );
+    }
+    const prepared = prepare(usersFile, credentialEnvironment);
+    for (const output of unsafeOutputs) {
+      const rejected = prepare(output, credentialEnvironment);
+      check(
+        rejected.status !== 0 &&
+          (await stat(output).catch(() => null)) === null,
+        'The helper refuses a credential file inside a served checkout directory',
+      );
+    }
+    const usersText = await readFile(usersFile, 'utf8');
+    const hashes = usersText
+      .trim()
+      .split('\n')
+      .map((line) => line.split(' ')[1]);
+    check(
+      prepared.status === 0 &&
+        hashes.length === 6 &&
+        hashes.every((hash) => hash.startsWith('$argon2id$')) &&
+        [
+          password,
+          ...viewers.map((viewer) => viewer.password),
+          ...hashes,
+        ].every(
+          (value) => !`${prepared.stdout}${prepared.stderr}`.includes(value),
+        ),
+      'The preparation helper generates six Argon2id credentials without printing passwords or hashes',
     );
     check(
-      hash.status === 0 && hash.stdout.trim().startsWith('$argon2id$'),
-      'Caddy generated an Argon2id credential without a command-line password',
+      ((await stat(usersFile)).mode & 0o777) === 0o600,
+      'The generated credential file is owner-readable and writable only',
     );
-    await writeFile(usersFile, `owner ${hash.stdout.trim()}\n`, {
-      mode: 0o600,
+    const previousUsers = await readFile(usersFile, 'utf8');
+    const invalidReplacement = prepare(usersFile, {
+      ...credentialEnvironment,
+      GEV_VIEWER1_PASSWORD: password,
     });
+    check(
+      invalidReplacement.status !== 0 &&
+        (await readFile(usersFile, 'utf8')) === previousUsers,
+      'Invalid replacement credentials leave the existing credential file unchanged',
+    );
     const fixturePort = await listen(fixture);
     const gateway = await startGateway(`127.0.0.1:${fixturePort}`);
     await ready(gateway);
@@ -278,6 +347,147 @@ async function main() {
       ),
       'Proxy signals remain present; no loopback impersonation',
     );
+    const ownerWrite = await fetch(gateway.url + '/api/admin/users', {
+      method: 'POST',
+      headers: { Authorization: authorization },
+    });
+    await ownerWrite.text();
+    check(
+      ownerWrite.status === 200,
+      'Only the owner can reach a fixture administrative write; application guards still apply separately',
+    );
+    const ownerAdmin = await fetch(gateway.url + '/api/setup/status', {
+      headers: { Authorization: authorization },
+    });
+    await ownerAdmin.text();
+    check(
+      ownerAdmin.status === 200,
+      'The owner retains gateway access to administrative reads',
+    );
+    for (const viewer of viewers) {
+      const viewerAuthorization = `Basic ${Buffer.from(`${viewer.username}:${viewer.password}`).toString('base64')}`;
+      for (const method of ['GET', 'HEAD', 'OPTIONS']) {
+        const read = await fetch(gateway.url + '/assets/app.js', {
+          method,
+          headers: { Authorization: viewerAuthorization },
+        });
+        await read.text();
+        check(
+          read.status === 200 && !requests.at(-1).authorization,
+          `${viewer.username} can use ${method} without forwarding credentials`,
+        );
+      }
+      for (const path of [
+        '/admin',
+        '/admin/users',
+        '/api/admin/users',
+        '/api/setup',
+        '/api/setup/status?role=admin',
+        '/api%2fsetup/status',
+        '/API/SETUP/status',
+        '/mcp',
+        '/mcp/tools',
+        '/__conformance/references/probe.png',
+      ]) {
+        const before = requests.length;
+        const denied = await fetch(gateway.url + path, {
+          headers: {
+            Authorization: viewerAuthorization,
+            'X-User': 'owner',
+            'X-Role': 'admin',
+            'X-Forwarded-User': 'owner',
+            Cookie: 'role=admin; username=owner',
+          },
+        });
+        await denied.text();
+        check(
+          denied.status === 403 && requests.length === before,
+          `${viewer.username} cannot access ${path} or spoof an owner role`,
+        );
+      }
+      for (const [method, path] of [
+        ['POST', '/api/admin/users'],
+        ['PUT', '/api/setup/keys'],
+        ['PATCH', '/settings'],
+        ['DELETE', '/anything'],
+        ['POST', '/anything'],
+        ['POST', '/api/overpass-extra'],
+        ['PUT', '/api/overpass'],
+        ['POST', '/api/radio/click'],
+        ['DELETE', '/api/radio/click/example'],
+      ]) {
+        const before = requests.length;
+        const denied = await fetch(gateway.url + path, {
+          method,
+          headers: { Authorization: viewerAuthorization },
+        });
+        await denied.text();
+        check(
+          denied.status === 403 && requests.length === before,
+          `${viewer.username} cannot issue ${method} ${path}`,
+        );
+      }
+      for (const path of ['/api/overpass', '/api/radio/click/example']) {
+        const query = await fetch(gateway.url + path, {
+          method: 'POST',
+          headers: { Authorization: viewerAuthorization },
+        });
+        await query.text();
+        check(
+          query.status === 200 &&
+            hasProxySignals(requests.at(-1)) &&
+            !requests.at(-1).authorization,
+          `${viewer.username} retains the bounded POST interaction ${path}`,
+        );
+      }
+      const viewerAirQuality = await fetch(
+        gateway.url + '/api/air-quality/openaq',
+        {
+          headers: { Authorization: viewerAuthorization },
+        },
+      );
+      await viewerAirQuality.text();
+      check(
+        viewerAirQuality.status === 200 &&
+          !hasProxySignals(requests.at(-1)) &&
+          !requests.at(-1).authorization,
+        `${viewer.username} retains the authenticated free OpenAQ exception`,
+      );
+      for (const [origin, site] of [
+        ['https://foreign.example', 'same-origin'],
+        [`https://${new URL(gateway.url).host}`, 'cross-site'],
+      ]) {
+        const refused = await fetch(gateway.url + '/api/air-quality/openaq', {
+          headers: {
+            Authorization: viewerAuthorization,
+            Origin: origin,
+            'Sec-Fetch-Site': site,
+          },
+        });
+        await refused.text();
+        check(
+          refused.status === 403,
+          `${viewer.username} cannot bypass the OpenAQ ${site} origin check`,
+        );
+      }
+      const viewerUpgrade = await upgrade(gateway.url, {
+        Authorization: viewerAuthorization,
+      });
+      check(
+        viewerUpgrade.status === 101,
+        `${viewer.username} retains authenticated WebSocket upgrades`,
+      );
+      const swapped = await fetch(gateway.url, {
+        headers: {
+          Authorization: `Basic ${Buffer.from(`${viewer.username}:${password}`).toString('base64')}`,
+        },
+      });
+      await swapped.text();
+      check(
+        swapped.status === 401,
+        `${viewer.username} cannot log in with the owner's password`,
+      );
+    }
     const publicOrigin = `https://${new URL(gateway.url).host}`;
     const observedBefore = requests.length;
     const airQuality = await fetch(
@@ -371,7 +581,9 @@ async function main() {
       'Authenticated gateway serves the real app',
     );
     check(
-      !html.includes(password) && !html.includes(hash.stdout.trim()),
+      [password, ...viewers.map((viewer) => viewer.password), ...hashes].every(
+        (value) => !html.includes(value),
+      ),
       'App document contains no private login credential',
     );
     for (const [path, method, allowed] of [
@@ -419,6 +631,45 @@ async function main() {
       keyless.status === 404,
       'Authenticated unknown API routes retain their JSON 404 behavior',
     );
+    for (const viewer of viewers) {
+      const headers = {
+        Authorization: `Basic ${Buffer.from(`${viewer.username}:${viewer.password}`).toString('base64')}`,
+        Origin: `https://${new URL(app.url).host}`,
+        'Sec-Fetch-Site': 'same-origin',
+      };
+      for (const path of ['/', '/api/rail/feeds']) {
+        const allowed = await fetch(app.url + path, { headers });
+        await allowed.text();
+        check(
+          allowed.status === 200,
+          `${viewer.username} can read the real application at ${path}`,
+        );
+      }
+      for (const [path, method] of [
+        ['/api/setup/status', 'GET'],
+        ['/api/setup/keys', 'POST'],
+        ['/api/admin/users', 'GET'],
+        ['/mcp', 'GET'],
+        ['/api/realtime/token', 'GET'],
+      ]) {
+        const denied = await fetch(app.url + path, { method, headers });
+        await denied.text();
+        check(
+          denied.status === 403,
+          `${viewer.username} retains the real app's protection: ${method} ${path}`,
+        );
+      }
+      const query = await fetch(app.url + '/api/overpass', {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'text/plain' },
+        body: '',
+      });
+      await query.text();
+      check(
+        [400, 503].includes(query.status),
+        `${viewer.username} reaches Overpass validation without administrative write access`,
+      );
+    }
     if (process.argv.includes('--browser')) {
       const { default: puppeteer } = await import('puppeteer');
       const browser = await puppeteer.launch({
@@ -534,6 +785,7 @@ async function main() {
     fixture.closeAllConnections();
     await new Promise((resolve) => fixture.close(resolve));
     await rm(stateDir, { recursive: true, force: true });
+    await Promise.all(unsafeOutputs.map((file) => rm(file, { force: true })));
   }
 }
 

@@ -1,4 +1,6 @@
 [
+  "deploy/private/prepare-users.mjs",
+  "scripts/qa-private-access.mjs",
   "src/tooling/blenderCamera.test.mjs",
   "src/tooling/blenderCameraCli.test.mjs",
   "tools/export-blender-camera.mjs",
