@@ -9790,6 +9790,19 @@ assets receive no credentials and the reusable source still defaults to omit.
 See [Private access](PRIVATE-ACCESS.md) for credential creation, limitations
 and `scripts/qa-private-access.mjs`.
 
+The private gateway supports one privileged `owner` login and five separately
+passworded `viewer1`–`viewer5` logins. Non-owner users can read the app and its
+feeds but cannot reach administrative/setup/MCP/conformance namespaces or
+issue write methods. Only the fixed POST map-query (`/api/overpass`) and radio
+play-notification (`/api/radio/click/*`) routes are admitted for normal viewer
+use; their backend validation and shared budgets still apply. Authenticated
+identity, not caller-supplied role headers, determines this policy. The owner
+retains existing gateway access without bypassing paid/setup/MCP protections.
+`deploy/private/prepare-users.mjs` prepares six different, at-least-20-character
+passwords supplied by a secret manager into an atomically replaced private
+Argon2id users file. There is no registration or in-app account administration;
+account changes require host/secret-store access and gateway recreation.
+
 Vite's development filesystem deny list excludes local `.gev-logs/` and
 `.gev-cache/` contents and the package checkout's root `dist/`, while allowing
 dependency `dist/` assets. Checkout glob characters are escaped. This does not
