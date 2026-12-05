@@ -1297,6 +1297,8 @@
   "server/providers/overpass/requestAdmission.test.mjs",
   "src/tooling/trackArrivalObservation.mjs",
   "src/tooling/trackArrivalObservation.test.mjs",
+  "src/tooling/trackExitObservation.mjs",
+  "src/tooling/trackExitObservation.test.mjs",
   "src/ui/styles/status-badge.css",
   "src/ui/cctvBadges.test.mjs",
   "scripts/qa-status-badges.mjs",

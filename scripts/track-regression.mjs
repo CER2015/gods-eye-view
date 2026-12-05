@@ -3218,55 +3218,8 @@ async function main() {
         tick();
         setTimeout(() => { done = true; res(); }, ms);
       });
-      // A timer can expire while the camera is new but the model/cache still
-      // belongs to the old frame. Observe the first completed exit frame,
-      // including a wrong result; never wait for visibility or height to pass.
-      window.__dfObserveTrackedExit = async ({ scene, trackedEntity, trackedModel,
-        getTrackedModel, getTrackedEntity, getTrackedId, getCameraHeight,
-        exitHeight, read, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout }) => {
-        const deadline = now() + 5000;
-        let removePre, removePost, removeError, timer;
-        let preFrame = null;
-        try {
-          return await new Promise((resolve) => {
-            let finished = false;
-            const finish = (result) => { if (!finished) { finished = true; resolve(result); } };
-            const valid = () => {
-              try {
-                if (now() > deadline) return 'tracked exit observation exceeded its 5000 ms deadline';
-                if (getTrackedEntity() !== trackedEntity || getTrackedId() !== 'aaa097') return 'tracked exit fixture identity changed';
-                if (!trackedModel || getTrackedModel() !== trackedModel) return 'tracked exit model identity changed';
-                if (!(getCameraHeight() > exitHeight)) return 'tracked exit camera left the exit regime';
-                return null;
-              } catch { return 'tracked exit fixture validation failed'; }
-            };
-            removePre = scene.preUpdate.addEventListener(() => {
-              if (finished) return;
-              const error = valid();
-              if (error) { finish({ error }); return; }
-              if (preFrame == null) preFrame = scene.frameState.frameNumber;
-            });
-            removePost = scene.postRender.addEventListener(() => {
-              if (finished || preFrame == null) return;
-              const error = valid();
-              if (error) { finish({ error }); return; }
-              if (scene.frameState.frameNumber === preFrame) {
-                finish({ error: 'tracked exit observation has no new rendered frame' }); return;
-              }
-              try {
-                const snapshot = read();
-                finish(snapshot ? { ...snapshot, observationFrame: scene.frameState.frameNumber }
-                  : { error: 'tracked exit snapshot missing' });
-              } catch { finish({ error: 'tracked exit snapshot failed' }); }
-            });
-            removeError = scene.renderError.addEventListener(() => finish({ error: 'tracked exit render failed' }));
-            timer = setTimer(() => finish({ error: 'tracked exit update did not complete within 5000 ms' }), 5000);
-            scene.requestRender();
-          });
-        } finally {
-          clearTimer(timer); removePre?.(); removePost?.(); removeError?.();
-        }
-      };
+      const { observeTrackedExit } = await import(`${window.__gevQaSourceBase || '/src'}/tooling/trackExitObservation.mjs`);
+      window.__dfObserveTrackedExit = observeTrackedExit;
       // Cesium Models in the scene, split by visibility (duck-typed the same
       // way the harness excludes them from height probes).
       //
@@ -3346,6 +3299,7 @@ async function main() {
       window.__dfRegime = {
         enter: reg.MODEL_ADD_M,
         exit: reg.MODEL_KEEP_M,
+        intervalMs: reg.FLEET_DR_INTERVAL_MS,
       };
       // Zooming while following is safe: the tracked-camera framer positions
       // the camera ONCE per selection and is deliberately read-only on normal
@@ -3845,10 +3799,11 @@ async function main() {
         // The model stays for its exit dissolve while the billboard fades back in.
         await window.__dfSettle(dissolveMs + 300);
         const zoomedOut = await window.__dfObserveTrackedExit({
-          scene: v.scene, trackedEntity, trackedModel, getTrackedModel: findOwnModel,
+          scene: v.scene, trackedId: 'aaa097', trackedEntity, trackedModel, getTrackedModel: findOwnModel,
           getTrackedEntity: () => window.__qaFollowed(),
           getTrackedId: () => fl.getTrackedInfo()?.icao24,
           getCameraHeight: window.__dfCamH, exitHeight: window.__dfRegime.exit,
+          settleMs: window.__dfRegime.intervalMs + dissolveMs,
           read: readTracked,
         });
         if (zoomedOut.error) return { error: zoomedOut.error };
