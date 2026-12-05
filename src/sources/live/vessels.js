@@ -1,5 +1,6 @@
 import { coordinates, epoch, finite, LiveSourceError } from './contract.js';
 import { KNOT_MPS } from '../../data/units.js';
+import { msg } from '../../i18n/marker.js';
 
 /** An MMSI is up to ten digits (AIS carries it in 30 bits); anything else a
  * row names it is not one. */
@@ -125,7 +126,16 @@ export function vesselSnapshot(
     records,
     source,
     coverage,
-    complete: records.length === rows.length && !payload?.refreshing,
+    complete:
+      payload?.complete !== false &&
+      records.length === rows.length &&
+      !payload?.refreshing,
+    reason:
+      payload?.reasonCode === 'limited-area-personal'
+        ? msg('Limited-area feed · personal use only')
+        : typeof payload?.reason === 'string'
+          ? payload.reason
+          : null,
     rejectedCount: rows.length - records.length,
     observedAtMs,
     freshness: payload?.refreshing

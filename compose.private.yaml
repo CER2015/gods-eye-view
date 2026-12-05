@@ -7,6 +7,7 @@ services:
       PORT: '4173'
       GEV_ALLOWED_HOSTS: '${GEV_PRIVATE_HOST:?Set GEV_PRIVATE_HOST to a hostname you control}'
       GEV_KEY_SETUP_TRUSTED_PEERS: none
+      GEV_VESSEL_PROVIDER: '${GEV_VESSEL_PROVIDER:-aisstream}'
     # No published backend port, and no launcher that trusts a Docker gateway.
     command:
       - sh

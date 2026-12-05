@@ -109,6 +109,7 @@ export const DEFAULT_AIS_RUNTIME = Object.freeze({
  */
 
 export const AIS_STATUS_REASON = {
+  'zoom-required': msg('Coverage limited — zoom in'),
   'missing-key': msg('AISSTREAM_API_KEY not set'),
   unsupported: msg('live feed unsupported'),
   connecting: msg('connecting to feed…'),

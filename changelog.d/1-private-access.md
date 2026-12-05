@@ -1,3 +1,6 @@
+- Add an optional keyless Open Waters ship feed for personal use, with bounded
+  map areas, shared request budgets, timestamp-preserving snapshots, local
+  tracks, provider attribution and explicit coverage limits (CER2015, #1).
 - Add an opt-in HTTPS password gateway for private evaluation, with Argon2id
   credentials and no published backend port. Keep forwarded paid, credential
   and MCP restrictions intact, and allow same-origin scene assets to use the

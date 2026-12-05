@@ -94,6 +94,21 @@ export const DATA_CREDITS = [
       '<a href="https://aisstream.io" target="_blank" rel="noopener">AISStream.io</a>',
   },
   {
+    key: 'openwaters',
+    html:
+      'Live vessels (optional, personal use): ' +
+      '<a href="https://openwaters.io/ais/" target="_blank" rel="noopener">Open Waters AIS</a>. ' +
+      'Contains information from the <a href="https://openwaters.io/ais/#license" target="_blank" rel="noopener">Open Waters AIS volunteer database</a>, ' +
+      'available under the <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener">Open Database License (ODbL)</a>. ' +
+      'Volunteer receptions: CC0 1.0. ' +
+      'Contains data under the Norwegian licence for Open Government data (NLOD) distributed by the Norwegian Coastal Administration. ' +
+      'Data delivered by BarentsWatch. ' +
+      'Source: Fintraffic / digitraffic.fi, license CC 4.0 BY. ' +
+      '<a href="https://www.aishub.net" target="_blank" rel="noopener">AISHub contributors</a>; ' +
+      '<a href="https://aisstream.io" target="_blank" rel="noopener">aisstream.io</a>. ' +
+      'Each upstream retains its own terms; not for navigation.',
+  },
+  {
     key: 'celestrak',
     html:
       'Satellites (TLEs and SATCAT): CelesTrak ' +

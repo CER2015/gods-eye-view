@@ -72,6 +72,32 @@ must not be publicly reachable without the HTTPS edge. Do not use a public HTTP
 listener or disable certificate verification. The Compose recipe does not
 enable this exception: it always selects an HTTPS site.
 
+## Free personal-use ship data
+
+Set `GEV_VESSEL_PROVIDER=openwaters` in the backend's environment to use
+anonymous Open Waters snapshots instead of AISStream. No API key or paid
+subscription is needed. For the private Compose recipe, export this variable
+before starting Compose; the recipe forwards it to the backend. Enable
+Vessels and zoom to a coastal area (camera
+height below 450 km). At globe scale, the layer asks you to zoom in without
+contacting Open Waters. Coverage varies; this is not a worldwide satellite
+feed, and AISStream remains one of Open Waters' upstream sources.
+
+The backend caps each area below 100 square degrees, caches for 60 seconds,
+coalesces requests and limits upstream attempts to 10/minute and 300/hour per
+process. These quotas reset on restart and do not cover other processes sharing
+the server's public IP. Provider limits still apply. Redirects, caller-supplied
+upstream URLs and credential forwarding are not supported. This keyless route
+uses the existing cross-site gate while keeping gateway authentication intact.
+Paid/setup/MCP protections are unchanged.
+
+Personal/non-commercial use only. Government, volunteer and partner data retain
+their own terms; use the in-app Data attribution credits and
+[Open Waters source terms](https://openwaters.io/ais/#license). Data is fetched
+at runtime, not bundled with the public source repository. Do not publish or
+redistribute a dataset without checking each upstream's permissions. Tracks
+contain only positions accumulated by this server, for up to 30 minutes.
+
 ## Paid features remain blocked
 
 The gateway strips the private login's Authorization header and normally
