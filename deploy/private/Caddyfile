@@ -1,0 +1,40 @@
+{
+	admin off
+	persist_config off
+}
+
+{$GEV_PRIVATE_SITE} {
+	header {
+		Cache-Control "no-store"
+		X-Content-Type-Options "nosniff"
+	}
+	basic_auth argon2id {
+		import {$GEV_PRIVATE_USERS_FILE}
+	}
+	@openaq path /api/air-quality/openaq /api/air-quality/openaq/*
+	handle @openaq {
+		@foreign_origin expression `{http.request.header.Origin} != "" && {http.request.header.Origin} != "https://" + {http.request.hostport}`
+		respond @foreign_origin 403
+		reverse_proxy {$GEV_PRIVATE_UPSTREAM} {
+			header_up -Authorization
+			# Only this authenticated free feed terminates proxy signals.
+			header_up -Forwarded
+			header_up -Via
+			header_up -X-Forwarded-For
+			header_up -X-Forwarded-Host
+			header_up -X-Forwarded-Port
+			header_up -X-Forwarded-Proto
+			header_up -X-Real-IP
+			header_up -CF-Connecting-IP
+			header_up -CF-Ray
+			header_up Origin http://{http.request.hostport}
+		}
+	}
+	handle {
+		reverse_proxy {$GEV_PRIVATE_UPSTREAM} {
+			header_up -Authorization
+			# The public listener is HTTPS, including when TLS terminates at a trusted edge.
+			header_up X-Forwarded-Proto https
+		}
+	}
+}

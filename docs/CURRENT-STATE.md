@@ -8645,6 +8645,30 @@ and unreachable upstream (502/504) separately from road geometry.
 
 ### Live AIS Vessels
 
+- Set `GEV_VESSEL_PROVIDER=openwaters` to use the keyless Open Waters
+  personal/non-commercial API instead of AISStream. No token, account, paid
+  plan, or AISStream socket is created in that mode. The existing ship layer,
+  category filters, cards and tracking consume adapted same-origin snapshots.
+  Global views return `zoom-required` without contacting the provider; zoom
+  below 450 km camera height to request the surrounding area. Each request is
+  clamped to less than 100 square degrees (including split dateline boxes).
+  Coverage is always partial and its personal-use limit is shown on the row;
+  this is not satellite coverage or a complete worldwide stream.
+- Open Waters acquisition uses one in-flight request, coalesces identical
+  areas, caches at most four areas for 60 seconds, and permits at most 10
+  upstream attempts/minute and 300/hour per process. These in-memory limits
+  reset on restart and are not account-wide quotas. Fixed HTTPS upstream,
+  redirect refusal, same-origin keyless admission, 8-second timeouts, a 4 MiB
+  response cap, at most 12,000 ships and 60 accumulated fixes/ship bound the
+  provider. Source fixes retain their timestamps; positions older than
+  30 minutes, malformed positions, non-vessel contacts and out-of-box data
+  are omitted. Upstream failures do not re-stamp old cache entries as fresh.
+  `/api/vessels/track` reads only locally accumulated fixes, not provider
+  history. All upstream source credits are in Data attribution; source terms
+  remain separate from the code's MIT licence. The focused gate is
+  `node --test server/providers/vessels/open-waters.test.mjs`.
+- The following websocket/cache behavior applies to the default AISStream
+  provider, not the optional Open Waters HTTP provider.
 - Server-side `ws` websocket to `wss://stream.aisstream.io/v0/stream` maintained by Vite middleware; `AISSTREAM_API_KEY` never reaches the browser (AISStream has no browser CORS). The `ws` package is used rather than Node's built-in WebSocket because only it can hard-abort a wedged socket.
 - Browser polls same-origin `/api/vessels` cache every 60s.
 - The server cache (`server/providers/vessels/ais-store.js`) holds at most
@@ -9750,6 +9774,22 @@ at the view center as unknown.
 
 ## Auth + Launch
 
+An opt-in `compose.private.yaml` recipe puts Caddy's Argon2id password gateway
+and automatic HTTPS in front of the built preview, with no published backend
+port. It protects documents, assets, APIs and upgrades. The private login's
+Authorization header never reaches the app. Forwarding signals remain on all
+routes except the fixed OpenAQ air-quality route: after authentication, the
+gateway validates its public HTTPS Origin, maps it to the private HTTP hop,
+and terminates proxy signals for that route only. OpenAQ's cross-site
+Sec-Fetch-Site checks, query validation, bounded acquisition and process-local
+45/minute and 1,800/hour budgets remain. Paid-route, credential-setup and MCP
+restrictions remain in force.
+This is private evaluation, not a production runtime or a paid-feature opt-in.
+The standalone scene-asset adapter permits same-origin authentication; external
+assets receive no credentials and the reusable source still defaults to omit.
+See [Private access](PRIVATE-ACCESS.md) for credential creation, limitations
+and `scripts/qa-private-access.mjs`.
+
 Vite's development filesystem deny list excludes local `.gev-logs/` and
 `.gev-cache/` contents and the package checkout's root `dist/`, while allowing
 dependency `dist/` assets. Checkout glob characters are escaped. This does not
@@ -10431,7 +10471,7 @@ installation. The setup doctor also accepts an explicit `rootDir`.
 
 ## Dependency security baseline
 
-The lockfile uses DOMPurify 3.4.17, protobufjs 8.8.0, PostCSS 8.5.28,
+The lockfile uses DOMPurify 3.5.1, protobufjs 8.8.0, PostCSS 8.5.28,
 source-map-js 1.2.2 and nanoid 3.3.19. Cesium is on 1.138.0. Browser QA
 uses Puppeteer 25.10.0; image-processing tools use Sharp 0.35.5. QA scripts await Puppeteer's asynchronous
 executable-path lookup before testing or passing the path to Chrome. Supported Node versions are

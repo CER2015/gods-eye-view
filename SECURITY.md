@@ -96,6 +96,16 @@ Allowing `maps.googleapis.com` in `script-src` also trusts its JSONP endpoints, 
 
 ## Network exposure — the operator threat model
 
+The optional [private gateway](docs/PRIVATE-ACCESS.md) authenticates every
+request before proxying. Only its fixed OpenAQ route terminates forwarding
+headers: the gateway first validates any supplied Origin against its own
+HTTPS authority, maps it to the backend's HTTP origin and preserves
+Sec-Fetch-Site for the app's cross-site check. OpenAQ still uses server-only
+credentials and shared process-local request budgets. All other routes retain
+proxy signals and their existing forwarding-header refusals; this is not a
+paid-feature opt-in. Keep the backend unpublished: the gateway is this route's
+authentication and public-origin boundary.
+
 The dev server is a **key broker**: every server-side key above is spendable by anyone who can send HTTP requests to it. That shapes the defaults:
 
 - **Local-only by default.** `./scripts/dev-fresh.sh` (and the Vite config itself) bind to `localhost`, so only your machine can reach the server — and only local names are accepted (`allowedHosts` stays restricted, which also blunts DNS-rebinding tricks). Binding to all interfaces keeps that restriction: IP addresses and `localhost` work, and LAN hostnames must be listed in `GEV_ALLOWED_HOSTS` (for example `GEV_ALLOWED_HOSTS=globe.lan`); suffix and wildcard entries are ignored.

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { createAisStreamAdapter } from './ais-stream-adapter.js';
+import { openWatersProxy } from './open-waters.js';
 import { parseSilenceTimeoutEnv } from './ais-watchdog.js';
 import { clampInt } from '../common/query.js';
 import {
@@ -77,6 +78,8 @@ let _aisWebSocketImpl;
  * JSON snapshot to the Cesium layer.
  */
 export function aisLiveProxy() {
+  if (process.env.GEV_VESSEL_PROVIDER === 'openwaters')
+    return openWatersProxy();
   function install(middlewares) {
     middlewares.use('/api/vessels', async (req, res) => {
       try {

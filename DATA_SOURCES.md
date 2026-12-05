@@ -13,6 +13,28 @@ How to read this:
 
 ## Live sources (fetched at runtime — not stored in this repo)
 
+### Optional Open Waters ship feed
+
+`GEV_VESSEL_PROVIDER=openwaters` selects anonymous
+[Open Waters AIS](https://openwaters.io/api/ais/) snapshots for personal,
+non-commercial use. No account, API key, subscription or bundled vessel data
+is created. Views are bounded below 100 square degrees; coverage is partial,
+varies by region and includes partner data rather than guaranteed worldwide
+satellite coverage.
+
+[Source terms and attribution](https://openwaters.io/ais/#license) apply
+separately: Kystverket and BarentsWatch use NLOD 2.0; Fintraffic Digitraffic
+uses CC BY 4.0; volunteer receptions are CC0 and their aggregate database is
+ODbL. AISHub retains its membership/redistribution terms, and AISStream has no
+published terms. The API identifies each record's source; the adapter retains
+it as `dataSource` and registers the provider and required upstream notices in
+the in-app Data attribution list. This does not grant permission to publish
+or redistribute every upstream dataset. Check those terms before any public
+or commercial reuse. The provider's AGPL server code is not copied into this
+MIT client integration.
+
+### Source inventory
+
 | Source                                                                | Used for                                                                                                                            | License / terms                                                                                                                                                                                                                                                                                                                                       | Attribution                                                                                                                                 |
 | --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | **NOAA GFS (wind)** (`noaa-gfs-bdp-pds.s3.amazonaws.com`) | Global 10 m wind, optional 2 m temperature and mean sea-level pressure for Wind. Keyless; latest 6-hourly 0.25° cycle, byte-range GRIB2 reads, cached for an hour | U.S. public domain (NOAA); keyless via NOAA Open Data on AWS | "NOAA Global Forecast System (GFS)" (courtesy; not an endorsement) |

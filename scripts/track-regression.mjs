@@ -5,7 +5,8 @@
  * Runs the app in headless Chromium with the SwiftShader flags from
  * tools/cesium-render.mjs. A persistent fetch shim supplies upstream-shaped aircraft on
  * /api/flights and /api/military and an empty /api/vessels snapshot. Every layer must
- * boot without console errors. The tracked model and its detectable position agree each
+ * boot without console errors. Smart Layers is disabled in the test browser so
+ * unrelated live feeds cannot start automatically. The tracked model and its detectable position agree each
  * frame. Switching planes keeps the camera close, tracking one layer clears the other,
  * and clicking the tracked plane is a no-op. A plane whose fixes stop stays tracked until
  * ten minutes after its newest fix, then releases the camera in place. Vanished landed
@@ -40,6 +41,7 @@ import { arrivalAngleViolated, arrivalRotationPassed } from '../src/tooling/trac
 import { aircraftModelSpec } from '../src/data/fleetModels.js';
 import { ensureGeoidReady, geoidHeight } from '../src/data/geoid.js';
 import { MODEL_DISSOLVE_MS } from '../src/data/iconTrueSize.js';
+import { SMART_LAYERS_STORAGE_KEY } from '../src/smartLayers/preference.js';
 
 /**
  * How close the camera comes to an aircraft whose 3D model a check needs.
@@ -219,6 +221,11 @@ async function main() {
 
   try {
     const page = await browser.newPage();
+    await page.evaluateOnNewDocument(({ key, origin }) => {
+      if (window.top === window && location.origin === origin) {
+        localStorage.setItem(key, '0');
+      }
+    }, { key: SMART_LAYERS_STORAGE_KEY, origin: APP_ORIGIN });
   await page.evaluateOnNewDocument((base) => { window.__gevQaSourceBase = base; }, SOURCE_BASE);
     // What the camera follows, read through the app's follow service
     // (data/followed.js) rather than Cesium's `trackedEntity`: the follow
@@ -3211,55 +3218,8 @@ async function main() {
         tick();
         setTimeout(() => { done = true; res(); }, ms);
       });
-      // A timer can expire while the camera is new but the model/cache still
-      // belongs to the old frame. Observe the first completed exit frame,
-      // including a wrong result; never wait for visibility or height to pass.
-      window.__dfObserveTrackedExit = async ({ scene, trackedEntity, trackedModel,
-        getTrackedModel, getTrackedEntity, getTrackedId, getCameraHeight,
-        exitHeight, read, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout }) => {
-        const deadline = now() + 5000;
-        let removePre, removePost, removeError, timer;
-        let preFrame = null;
-        try {
-          return await new Promise((resolve) => {
-            let finished = false;
-            const finish = (result) => { if (!finished) { finished = true; resolve(result); } };
-            const valid = () => {
-              try {
-                if (now() > deadline) return 'tracked exit observation exceeded its 5000 ms deadline';
-                if (getTrackedEntity() !== trackedEntity || getTrackedId() !== 'aaa097') return 'tracked exit fixture identity changed';
-                if (!trackedModel || getTrackedModel() !== trackedModel) return 'tracked exit model identity changed';
-                if (!(getCameraHeight() > exitHeight)) return 'tracked exit camera left the exit regime';
-                return null;
-              } catch { return 'tracked exit fixture validation failed'; }
-            };
-            removePre = scene.preUpdate.addEventListener(() => {
-              if (finished) return;
-              const error = valid();
-              if (error) { finish({ error }); return; }
-              if (preFrame == null) preFrame = scene.frameState.frameNumber;
-            });
-            removePost = scene.postRender.addEventListener(() => {
-              if (finished || preFrame == null) return;
-              const error = valid();
-              if (error) { finish({ error }); return; }
-              if (scene.frameState.frameNumber === preFrame) {
-                finish({ error: 'tracked exit observation has no new rendered frame' }); return;
-              }
-              try {
-                const snapshot = read();
-                finish(snapshot ? { ...snapshot, observationFrame: scene.frameState.frameNumber }
-                  : { error: 'tracked exit snapshot missing' });
-              } catch { finish({ error: 'tracked exit snapshot failed' }); }
-            });
-            removeError = scene.renderError.addEventListener(() => finish({ error: 'tracked exit render failed' }));
-            timer = setTimer(() => finish({ error: 'tracked exit update did not complete within 5000 ms' }), 5000);
-            scene.requestRender();
-          });
-        } finally {
-          clearTimer(timer); removePre?.(); removePost?.(); removeError?.();
-        }
-      };
+      const { observeTrackedExit } = await import(`${window.__gevQaSourceBase || '/src'}/tooling/trackExitObservation.mjs`);
+      window.__dfObserveTrackedExit = observeTrackedExit;
       // Cesium Models in the scene, split by visibility (duck-typed the same
       // way the harness excludes them from height probes).
       //
@@ -3339,6 +3299,7 @@ async function main() {
       window.__dfRegime = {
         enter: reg.MODEL_ADD_M,
         exit: reg.MODEL_KEEP_M,
+        intervalMs: reg.FLEET_DR_INTERVAL_MS,
       };
       // Zooming while following is safe: the tracked-camera framer positions
       // the camera ONCE per selection and is deliberately read-only on normal
@@ -3458,6 +3419,18 @@ async function main() {
 
         const bb = window.__dfFindBB(icao);
         if (!bb) return { error: `${icao} billboard missing` };
+        const start = window.__dfCarto(bb.position);
+        const Cesium = await import('/node_modules/cesium/Build/Cesium/index.js');
+        // Density-hidden rows deliberately skip the fleet's floor pass.
+        v.camera.setView({
+          destination: Cesium.Cartesian3.fromDegrees(start.lon, start.lat, start.h + 2000),
+          orientation: { heading: 0, pitch: -Math.PI / 2, roll: 0 },
+        });
+        const visibleDeadline = Date.now() + 5000;
+        do {
+          await window.__dfSettle(100);
+        } while (!window.__dfFindBB(icao)?.show && Date.now() < visibleDeadline);
+        const beforeShown = window.__dfFindBB(icao)?.show === true;
         const d0 = window.__dfCarto(bb.position);
         const driftedCells = cell(d0.lat) !== cell(lat) || cell(d0.lon) !== cell(lon);
         const driftM = Math.hypot((d0.lat - lat) * 111320,
@@ -3485,6 +3458,8 @@ async function main() {
         const air = window.__dfFindBB(airIcao);
         const a1 = air ? window.__dfCarto(air.position) : null;
         return {
+          beforeShown,
+          afterShown: bb2?.show === true,
           driftedCells, driftM, seeded,
           beforeH: d0.h,
           afterH: d1 ? d1.h : null,
@@ -3499,6 +3474,10 @@ async function main() {
       record('display-floor: the displayed position really has drifted off the fix cell',
         dfDrift.driftedCells === true,
         dfDrift.error || `displayed ${Number(dfDrift.driftM).toFixed(0)} m from the fix (render delay × taxi speed)`);
+
+      record('display-floor: the grounded probe is drawn before and after the floor changes',
+        dfDrift.beforeShown === true && dfDrift.afterShown === true,
+        dfDrift.error || `before shown=${dfDrift.beforeShown}, after shown=${dfDrift.afterShown}`);
 
       const clampOk = Number.isFinite(dfDrift.afterH) && Number.isFinite(dfDrift.floorUnderSprite)
         && dfDrift.afterH >= dfDrift.floorUnderSprite + DISPLAY_FLOOR_LIFT_M - 0.5;
@@ -3820,10 +3799,11 @@ async function main() {
         // The model stays for its exit dissolve while the billboard fades back in.
         await window.__dfSettle(dissolveMs + 300);
         const zoomedOut = await window.__dfObserveTrackedExit({
-          scene: v.scene, trackedEntity, trackedModel, getTrackedModel: findOwnModel,
+          scene: v.scene, trackedId: 'aaa097', trackedEntity, trackedModel, getTrackedModel: findOwnModel,
           getTrackedEntity: () => window.__qaFollowed(),
           getTrackedId: () => fl.getTrackedInfo()?.icao24,
           getCameraHeight: window.__dfCamH, exitHeight: window.__dfRegime.exit,
+          settleMs: window.__dfRegime.intervalMs + dissolveMs,
           read: readTracked,
         });
         if (zoomedOut.error) return { error: zoomedOut.error };
@@ -4362,9 +4342,16 @@ async function main() {
           fl.setParams({ models3d: false });
           return { skipped: `no fleet model rendered for ${holdIcao} in this browser` };
         }
+        // Ready models initially share the visual with the fading icon.
+        const handoffDeadline = Date.now() + 5000;
+        while (window.__dfFindBB(holdIcao)?.show && Date.now() < handoffDeadline) {
+          await window.__dfSettle(50);
+        }
         const freshOwns = ns._driveFleetModelHandoffForTest({
           icao24: holdIcao, position: basePos, course: 90,
         });
+        await Promise.resolve();
+        const freshBb = !!window.__dfFindBB(holdIcao)?.show;
         const baseSampleHits = baseSampleCount() - baseSamplesBefore;
         const freshH = window.__dfModelHeight(holdIcao);
 
@@ -4403,6 +4390,7 @@ async function main() {
         await window.__dfSettle(300);
         return {
           freshOwns,
+          freshBb,
           freshH,
           baseSampleHits,
           heldOwns,
@@ -4436,6 +4424,7 @@ async function main() {
         record('display-floor/hold: a taxi-invalidated ground snap holds the model through the resample backoff',
           !dfHold.error && dfHold.baseSampleHits > 0
             && dfHold.freshOwns === true && dfHold.heldOwns === true
+            && dfHold.freshBb === false
             && dfHold.heldBb === false
             && Number.isFinite(dfHold.heldH) && Number.isFinite(dfHold.freshH)
             && Math.abs(dfHold.heldH - dfHold.freshH) < 0.5,
